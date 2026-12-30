@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b0f">
+<title>Cubo de Deméter</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{min-height:100vh;min-height:100dvh;background:radial-gradient(circle at 50% 0,#17303a,#070b0f 70%);color:#dfe8e6;font:16px/1.4 Georgia,serif;padding:20px}
+main{max-width:420px;margin:0 auto;display:flex;flex-direction:column;gap:14px;text-align:center}
+h1{font-size:28px;letter-spacing:2px;text-shadow:0 0 18px #3fd0b055}
+input,select,button{width:100%;font:inherit;color:inherit;background:#101a20;border:1px solid #2f4a52;border-radius:10px;padding:13px}
+button{cursor:pointer}button.forte{background:#1d4a47;border-color:#3fd0b0}
+.dados{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#resultado{font-size:90px;line-height:1.1;min-height:100px}
+#quem{min-height:44px}
+.girando{animation:g .12s linear infinite;opacity:.6}@keyframes g{50%{transform:rotate(12deg) scale(1.1)}}
+[hidden]{display:none!important}
+small{color:#8aa6a4}
+</style>
+</head>
+<body>
+<main>
+  <h1>CUBO DE DEMÉTER</h1>
+  <section id="entrada" style="display:contents">
+    <small>Devil's Lake está esperando.</small>
+    <input id="nome" placeholder="Nome do personagem" maxlength="20">
+    <input id="sala" placeholder="Código da sala (mín. 8 letras)" maxlength="30" autocapitalize="none" autocomplete="off">
+    <select id="papel"><option value="jogador">Sou jogador</option><option value="mestre">Sou o mestre</option></select>
+    <button id="entrar" class="forte">Entrar</button>
+  </section>
+  <section id="mesa" hidden>
+    <main>
+      <small id="status">Conectando…</small>
+      <small id="online"></small>
+      <div id="resultado">–</div>
+      <div id="quem">Escolha um dado</div>
+      <label><input type="checkbox" id="oculto" style="width:auto"> Rolar oculto (só você vê)</label>
+      <div class="dados" id="dados"></div>
+      <button id="musica" hidden>Tocar som ambiente</button>
+      <button id="tela">Tela cheia</button>
+    </main>
+  </section>
+  <small id="erro"></small>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyC_whxlzEJyM6Nr6H2OLL8q3vVjFc3q6RU",
+  authDomain: "cubo-de-demeter.firebaseapp.com",
+  databaseURL: "https://cubo-de-demeter-default-rtdb.firebaseio.com",
+  projectId: "cubo-de-demeter",
+  storageBucket: "cubo-de-demeter.firebasestorage.app",
+  messagingSenderId: "867976381435",
+  appId: "1:867976381435:web:9cfd7e317a95156362015e"
+};
+const $ = id => document.getElementById(id);
+const erro = t => $('erro').textContent = t;
+let sala, nome, audio, volume, tocando = false, animacao;
+
+function ligarAudio(){
+  const C = window.AudioContext || window.webkitAudioContext;
+  audio = new C();
+  volume = audio.createGain(); volume.gain.value = 0; volume.connect(audio.destination);
+  // zumbido grave
+  [110, 112.5, 164.8].forEach(f => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = f; g.gain.value = .25; o.connect(g).connect(volume); o.start();
+  });
+  // vento sobre o lago
+  const buf = audio.createBuffer(1, audio.sampleRate * 4, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const r = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  r.buffer = buf; r.loop = true; f.type = 'lowpass'; f.frequency.value = 450; g.gain.value = .5;
+  r.connect(f).connect(g).connect(volume); r.start();
+}
+document.addEventListener('pointerdown', () => { if (audio && audio.state !== 'running') audio.resume(); });
+
+function mostrar(r, animar){
+  clearInterval(animacao);
+  const fim = () => {
+    $('resultado').classList.remove('girando');
+    $('resultado').textContent = r.valor;
+    $('quem').textContent = r.nome + ' rolou D' + r.lados + (r.oculto ? ' (oculto)' : '') + (r.valor === r.lados ? ' — EXPLODIU! Role de novo e some.' : '');
+  };
+  if (!animar) return fim();
+  $('resultado').classList.add('girando'); $('quem').textContent = r.nome + ' está rolando…';
+  let n = 0;
+  animacao = setInterval(() => {
+    $('resultado').textContent = 1 + Math.floor(Math.random() * r.lados);
+    if (++n > 12) { clearInterval(animacao); fim(); }
+  }, 80);
+}
+
+$('entrar').onclick = () => {
+  nome = $('nome').value.trim();
+  const codigo = $('sala').value.trim().toLowerCase();
+  if (!nome) return erro('Escreva o nome do personagem.');
+  if (codigo.length < 8 || /[.#$\[\]\/]/.test(codigo)) return erro('Código: 8 letras ou números, no mínimo, sem pontos ou barras.');
+  if (!window.firebase) return erro('Não carregou o Firebase. Confira a internet e recarregue.');
+  erro(''); ligarAudio();
+
+  if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  sala = db.ref('salas/' + codigo);
+  $('entrada').style.display = 'none'; $('mesa').hidden = false;
+
+  const falha = e => { $('status').textContent = 'Sem acesso ao banco'; erro('Confira as regras do Firebase. (' + e.message + ')'); };
+  const eu = sala.child('online').push();
+  db.ref('.info/connected').on('value', s => {
+    $('status').textContent = s.val() ? 'Conectado' : 'Conectando…';
+    if (s.val()) { eu.onDisconnect().remove(); eu.set(nome).catch(falha); }
+  });
+  sala.child('online').on('value', s => $('online').textContent = 'Na mesa: ' + Object.values(s.val() || {}).join(', '), falha);
+
+  let primeira = true;
+  sala.child('rolagem').on('value', s => {
+    if (s.val()) mostrar(s.val(), !primeira);
+    primeira = false;
+  }, falha);
+
+  sala.child('musica').on('value', s => {
+    tocando = !!s.val();
+    volume.gain.setTargetAtTime(tocando ? .12 : 0, audio.currentTime, .8);
+    $('musica').textContent = tocando ? 'Parar som ambiente' : 'Tocar som ambiente';
+  }, falha);
+
+  $('musica').hidden = $('papel').value !== 'mestre';
+  $('musica').onclick = () => sala.child('musica').set(!tocando).catch(falha);
+
+  [4, 6, 8, 10, 12, 20].forEach(lados => {
+    const b = document.createElement('button');
+    b.textContent = 'D' + lados; b.className = 'forte';
+    b.onclick = () => {
+      const oculto = $('oculto').checked;
+      const r = { nome, lados, valor: 1 + Math.floor(Math.random() * lados), quando: Date.now() };
+      if (oculto) mostrar({ ...r, oculto }, true); // nunca é enviado
+      else sala.child('rolagem').set(r).catch(falha);
+    };
+    $('dados').appendChild(b);
+  });
+};
+
+$('tela').onclick = () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  const p = document.documentElement.requestFullscreen?.();
+  if (p) p.catch(() => erro('Use "Adicionar à tela inicial" no menu do navegador.'));
+  else erro('Use "Adicionar à tela inicial" no menu do navegador.');
+};
+</script>
+</body>
+</html>
